@@ -31,6 +31,16 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      # The retrieval test runs the real model; cached so only the first run
+      # downloads it.
+      - uses: actions/cache@v4
+        with:
+          path: node_modules/.cache/trove-models
+          key: trove-models-all-MiniLM-L6-v2-q8
+
+      - name: Retrieval quality
+        run: npm run test:retrieval
+
   # Build and release in one job on purpose. Handing artifacts to a separate
   # release job means matching upload-artifact and download-artifact major
   # versions, which is an avoidable failure mode when the files are already

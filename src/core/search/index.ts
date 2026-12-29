@@ -1,5 +1,5 @@
 import type { Database } from '../db/database'
-import { buildFtsQuery } from './fts-query'
+import { buildFtsQuery, ftsTerms } from './fts-query'
 import { reciprocalRankFusion, DEFAULT_RRF_K, type RankedItem } from './rrf'
 import type { VectorIndex } from './vector-index'
 
@@ -55,7 +55,46 @@ interface ChunkRow {
   path: string
 }
 
-/** BM25 leg. Returns chunk ids best-first. */
+/**
+ * Share of the query each candidate matched, 0-1, with rare terms counting for
+ * more than common ones (IDF).
+ *
+ * The keyword query is an OR, so a chunk containing only the word "service"
+ * matches "restart a stuck service". Giving that the same vote as a full match
+ * let hundreds of such chunks outrank the document that answered the question.
+ *
+ * Squared so partial matches fall off quickly. Measured: linear still let them
+ * win in small folders, cubed made exact-term queries worse.
+ */
+function matchWeights(
+  db: Database,
+  terms: readonly string[],
+  ids: readonly number[]
+): Map<number, number> {
+  const weights = new Map(ids.map((id) => [id, 0]))
+  const { n: total } = db.prepare('SELECT count(*) AS n FROM chunks').get() as { n: number }
+
+  const countMatches = db.prepare('SELECT count(*) AS n FROM chunks_fts WHERE chunks_fts MATCH ?')
+  const matchedIds = db.prepare(
+    `SELECT rowid AS id FROM chunks_fts
+     WHERE chunks_fts MATCH ? AND rowid IN (${ids.map(() => '?').join(',')})`
+  )
+
+  let idfTotal = 0
+  for (const term of terms) {
+    const { n } = countMatches.get(term) as { n: number }
+    const idf = Math.log(1 + (total - n + 0.5) / (n + 0.5))
+    idfTotal += idf
+    for (const { id } of matchedIds.all(term, ...ids) as unknown as { id: number }[]) {
+      weights.set(id, (weights.get(id) ?? 0) + idf)
+    }
+  }
+
+  for (const [id, sum] of weights) weights.set(id, (sum / idfTotal) ** 2)
+  return weights
+}
+
+/** BM25 leg. Returns chunk ids best-first, weighted by how much they matched. */
 function keywordCandidates(db: Database, query: string, limit: number): RankedItem[] {
   const match = buildFtsQuery(query)
   if (match === null) return []
@@ -70,7 +109,11 @@ function keywordCandidates(db: Database, query: string, limit: number): RankedIt
          LIMIT ?`
       )
       .all(match, limit) as unknown as { id: number }[]
-    return rows.map((row) => ({ id: row.id }))
+    if (rows.length === 0) return []
+
+    const ids = rows.map((row) => row.id)
+    const weights = matchWeights(db, ftsTerms(query), ids)
+    return ids.map((id) => ({ id, weight: weights.get(id) }))
   } catch {
     // A MATCH expression the tokenizer still could not digest should degrade to
     // semantic-only, never take the whole search down.

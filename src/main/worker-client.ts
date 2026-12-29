@@ -114,12 +114,18 @@ export class IndexerClient {
     }))
   }
 
-  stats(): Promise<StatsEvent> {
-    return this.request<StatsEvent>((requestId) => ({ type: 'stats', requestId }))
+  stats(folders: string[]): Promise<StatsEvent> {
+    return this.request<StatsEvent>((requestId) => ({ type: 'stats', requestId, folders }))
   }
 
-  removeFolder(folder: string): Promise<StatsEvent> {
-    return this.request<StatsEvent>((requestId) => ({ type: 'remove-folder', requestId, folder }))
+  /** @param folders the folders that remain, reported on in the reply. */
+  removeFolder(folder: string, folders: string[]): Promise<StatsEvent> {
+    return this.request<StatsEvent>((requestId) => ({
+      type: 'remove-folder',
+      requestId,
+      folder,
+      folders
+    }))
   }
 
   /** Discards every stored vector and re-embeds from scratch. */

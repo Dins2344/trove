@@ -105,6 +105,34 @@ describe('search', () => {
     expect(results[0].matchedSemantic).toBe(true)
   })
 
+  it('does not let partial keyword matches bury the best semantic match', async () => {
+    // Every filler contains one word of the query and is vaguely on topic; the
+    // target answers the question without sharing a word with it.
+    const near = normalize(new Float32Array([0.6, 0.8, 0]))
+    for (let i = 0; i < 60; i++) {
+      addFile(`C:\\notes\\filler-${i}.md`, [{ text: `service note ${i}`, embedding: near }])
+    }
+    addFile('C:\\notes\\target.md', [
+      { text: 'Recovering a wedged process', embedding: AXES.money }
+    ])
+    addFile('C:\\notes\\router.md', [{ text: 'restart the router', embedding: AXES.gardening }])
+
+    const index = FlatVectorIndex.load(db)
+    const results = await search(db, index, fakeEmbedder(AXES.money), 'restart a stuck service')
+
+    expect(results[0].fileName).toBe('target.md')
+  })
+
+  it('ranks a full keyword match above a partial one', async () => {
+    addFile('C:\\notes\\partial.md', [{ text: 'invoice invoice invoice', embedding: AXES.money }])
+    addFile('C:\\notes\\full.md', [{ text: 'invoice 20431 was disputed', embedding: AXES.money }])
+    const index = FlatVectorIndex.load(db)
+
+    const results = await search(db, index, fakeEmbedder(AXES.money), 'invoice 20431')
+
+    expect(results[0].fileName).toBe('full.md')
+  })
+
   it('caps how many passages one file contributes', async () => {
     addFile(
       'C:\\notes\\long.md',

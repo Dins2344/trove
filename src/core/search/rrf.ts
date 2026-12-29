@@ -2,9 +2,12 @@
  * Reciprocal Rank Fusion.
  *
  * Combines several ranked lists into one. The trick is that it ignores the
- * scores entirely and uses only each item's *position* in each list:
+ * legs' scores and uses only each item's *position* in each list:
  *
- *     score(d) = sum over lists of  1 / (k + rank(d))
+ *     score(d) = sum over lists of  weight(d) / (k + rank(d))
+ *
+ * `weight` defaults to 1, which is textbook RRF. The keyword leg lowers it for
+ * chunks that matched only part of the query; see `keywordCandidates`.
  *
  * That matters here because the two retrieval legs produce numbers that cannot
  * be compared. BM25 is an unbounded relevance score where more negative is
@@ -12,14 +15,16 @@
  * onto a common scale means inventing a conversion factor and tuning it per
  * corpus. RRF sidesteps the question: rank 1 is rank 1 in any units.
  *
- * `k` damps the influence of top positions. At the conventional k = 60 the gap
- * between rank 1 and rank 2 is small, so an item both legs rank highly beats an
- * item that only one leg loves -- which is exactly the behaviour wanted from a
- * hybrid search.
+ * `k` damps the influence of top positions. The conventional k = 60 damps too
+ * hard for two lists of 100: rank 1 in one leg (1/61) loses to rank 60 in both
+ * (2/120), so a clear best match was buried under chunks neither leg rated.
+ * k = 10 was picked by measurement; `npm run test:retrieval` guards it.
  */
 
 export interface RankedItem {
   id: number
+  /** How much this item's vote counts, 0-1. Defaults to a full vote. */
+  weight?: number
 }
 
 export interface FusedResult {
@@ -29,7 +34,7 @@ export interface FusedResult {
   sources: number[]
 }
 
-export const DEFAULT_RRF_K = 60
+export const DEFAULT_RRF_K = 10
 
 export function reciprocalRankFusion(
   lists: readonly (readonly RankedItem[])[],
@@ -41,7 +46,7 @@ export function reciprocalRankFusion(
     list.forEach((item, position) => {
       // Ranks are 1-based: at rank 0 the k term would be the only damping.
       const rank = position + 1
-      const contribution = 1 / (k + rank)
+      const contribution = (item.weight ?? 1) / (k + rank)
 
       const existing = scores.get(item.id)
       if (existing) {

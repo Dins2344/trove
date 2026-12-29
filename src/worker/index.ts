@@ -10,6 +10,7 @@
  * concurrently, and it keeps chunk text from having to cross the process
  * boundary purely to be stored.
  */
+import { existsSync } from 'node:fs'
 import { watch, type FSWatcher } from 'chokidar'
 import { Embedder } from '../core/embedder'
 import { openDatabase, type Database } from '../core/db/database'
@@ -19,6 +20,7 @@ import {
   countPendingChunks,
   deleteFilesUnder,
   fetchPendingChunks,
+  getFolderStats,
   getIndexStats,
   isModelMismatched,
   removeFolder,
@@ -345,7 +347,22 @@ function scheduleRescan(): void {
 
 // --------------------------------------------------------------- commands
 
-function handleRemoveFolder(requestId: string, folder: string): void {
+function sendStats(database: Database, requestId: string, folders: string[]): void {
+  send({
+    type: 'stats',
+    requestId,
+    summary: {
+      ...getIndexStats(database),
+      folders: folders.map((path) => ({
+        path,
+        available: existsSync(path),
+        ...getFolderStats(database, path)
+      }))
+    }
+  })
+}
+
+function handleRemoveFolder(requestId: string, folder: string, remaining: string[]): void {
   if (!db) throw new Error('Worker received remove-folder before init')
 
   const removed = deleteFilesUnder(db, folder)
@@ -353,28 +370,13 @@ function handleRemoveFolder(requestId: string, folder: string): void {
   // Those vectors are gone; the cached index still holds them.
   vectorIndex = null
 
-  const stats = getIndexStats(db)
-  send({
-    type: 'stats',
-    requestId,
-    files: stats.files,
-    chunks: stats.chunks,
-    embeddedChunks: stats.embeddedChunks
-  })
+  sendStats(db, requestId, remaining)
   console.log(`[trove:worker] removed ${removed} files under ${folder}`)
 }
 
-function handleStats(requestId: string): void {
+function handleStats(requestId: string, folders: string[]): void {
   if (!db) throw new Error('Worker received stats before init')
-
-  const stats = getIndexStats(db)
-  send({
-    type: 'stats',
-    requestId,
-    files: stats.files,
-    chunks: stats.chunks,
-    embeddedChunks: stats.embeddedChunks
-  })
+  sendStats(db, requestId, folders)
 }
 
 function handleShutdown(): void {
@@ -408,7 +410,7 @@ process.parentPort.on('message', (message) => {
 
     case 'remove-folder':
       try {
-        handleRemoveFolder(command.requestId, command.folder)
+        handleRemoveFolder(command.requestId, command.folder, command.folders)
       } catch (error) {
         fail(command.requestId, error, false)
       }
@@ -426,7 +428,7 @@ process.parentPort.on('message', (message) => {
 
     case 'stats':
       try {
-        handleStats(command.requestId)
+        handleStats(command.requestId, command.folders)
       } catch (error) {
         fail(command.requestId, error, false)
       }

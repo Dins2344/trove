@@ -8,6 +8,7 @@
 export const IpcChannel = {
   /** renderer -> main, fire and forget */
   OverlayHide: 'overlay:hide',
+  OverlayShow: 'overlay:show',
   OverlayResize: 'overlay:resize',
   /** main -> renderer, fire and forget */
   OverlayShown: 'overlay:shown',
@@ -23,6 +24,8 @@ export const IpcChannel = {
   SettingsUpdate: 'settings:update',
   SettingsOpen: 'settings:open',
   IndexRemoveFolder: 'index:remove-folder',
+  /** Opens a configured folder in Explorer/Finder. */
+  IndexOpenFolder: 'index:open-folder',
   IndexStats: 'index:stats',
   IndexRebuild: 'index:rebuild',
   /** Re-scans every configured folder. */
