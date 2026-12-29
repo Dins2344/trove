@@ -68,8 +68,19 @@ describe('reciprocalRankFusion', () => {
     expect(one?.sources).toEqual([0, 2])
   })
 
-  it('defaults k to the conventional 60', () => {
-    expect(DEFAULT_RRF_K).toBe(60)
-    expect(reciprocalRankFusion([[{ id: 1 }]])[0].score).toBeCloseTo(1 / 61, 10)
+  it('scales a vote by its weight', () => {
+    const fused = reciprocalRankFusion([[{ id: 1, weight: 0.25 }], [{ id: 2 }]], 10)
+
+    expect(ids(fused)).toEqual([2, 1])
+    expect(fused[1].score).toBeCloseTo(0.25 / 11, 10)
+  })
+
+  it('does not let a mid-table item in both lists beat a clear winner in one', () => {
+    // 999 tops one list; 40 sits at rank 40 of both.
+    const filler = Array.from({ length: 100 }, (_, i) => ({ id: i + 1 }))
+    const fused = reciprocalRankFusion([filler, [{ id: 999 }, ...filler]], DEFAULT_RRF_K)
+    const rankOf = (id: number): number => ids(fused).indexOf(id)
+
+    expect(rankOf(999)).toBeLessThan(rankOf(40))
   })
 })

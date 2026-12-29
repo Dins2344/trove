@@ -19,8 +19,8 @@ That document contains *"Salaries are transferred on the last working day of the
 shares **no content words** with the query. Keyword search returns nothing for it. Trove ranks
 it **first**.
 
-That case is not a screenshot — it is an assertion in the benchmark suite, and the build fails
-if it regresses.
+That case is not a screenshot — it is an assertion in the benchmark suite, and CI runs a
+retrieval test with 26 known queries against the real model on every push.
 
 ---
 
@@ -105,13 +105,20 @@ Two legs, fused. Each fails exactly where the other works:
 They are combined with **Reciprocal Rank Fusion**:
 
 ```
-score(d) = Σ  1 / (k + rank_i(d))        k = 60
+score(d) = Σ  weight_i(d) / (k + rank_i(d))        k = 10
 ```
 
-RRF uses only each result's **position**, never its score. That matters because the two scores
+RRF uses each result's **position**, not its raw score. That matters because the two scores
 are incomparable — BM25 is unbounded and negative-is-better in SQLite, cosine is bounded to
 [-1, 1]. Normalising them onto a shared scale means inventing a tuning constant and re-tuning it
-per corpus. RRF sidesteps the question entirely: rank 1 is rank 1 in any units.
+per corpus. RRF sidesteps the question: rank 1 is rank 1 in any units.
+
+Textbook RRF (every weight 1, k = 60) was not good enough. "restart a stuck service" was ranked
+first by the semantic leg and **16th** after fusion at 10,000 files, because hundreds of notes
+containing only the word "service" each got a full keyword vote. Two changes fixed it: a keyword
+vote is now scaled by how much of the query the passage matched (rare words count for more), and
+a smaller k lets a clear winner in one leg stay on top. On the 26-query test set, queries with the
+right document in first place went from 12 to 21.
 
 ---
 
@@ -200,7 +207,8 @@ never touches the network.
 ```bash
 npm install
 npm run dev            # hot-reloading app
-npm test               # 106 unit + integration tests
+npm test               # 119 unit + integration tests
+npm run test:retrieval # ranking quality, using the real model (downloads it once)
 npm run typecheck
 npm run dist           # Windows installer + portable into release/
 ```

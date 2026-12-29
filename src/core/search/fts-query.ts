@@ -46,11 +46,11 @@ export interface FtsQueryOptions {
 }
 
 /**
- * @returns an FTS5 MATCH expression, or null when the input has nothing
- * searchable in it (in which case the keyword leg should be skipped entirely
- * rather than run with an empty query).
+ * Splits raw input into one quoted FTS5 expression per meaningful term. Exposed
+ * separately from `buildFtsQuery` so the search can ask which terms a chunk
+ * matched, not just whether it matched any.
  */
-export function buildFtsQuery(raw: string, options: FtsQueryOptions = {}): string | null {
+export function ftsTerms(raw: string, options: FtsQueryOptions = {}): string[] {
   const prefixLastToken = options.prefixLastToken ?? true
 
   // Split on anything that is not a word character. This drops the FTS
@@ -60,24 +60,32 @@ export function buildFtsQuery(raw: string, options: FtsQueryOptions = {}): strin
     .split(/[^\p{L}\p{N}_]+/u)
     .filter((token) => token.length > 0)
 
-  if (tokens.length === 0) return null
-
   // Keep stop words only if that is all the user typed, so a search for "the"
   // still does something rather than nothing.
   const meaningful = tokens.filter((token) => !STOP_WORDS.has(token))
   const effective = meaningful.length > 0 ? meaningful : tokens
 
-  const clauses = effective.map((token, index) => {
+  return effective.map((token, index) => {
     const isLast = index === effective.length - 1
     // Double quotes make the token a literal phrase; FTS5 escapes an embedded
     // quote by doubling it, though the tokenizer above already removed them.
     const quoted = `"${token.replace(/"/g, '""')}"`
     return prefixLastToken && isLast && token.length >= 2 ? `${quoted}*` : quoted
   })
+}
+
+/**
+ * @returns an FTS5 MATCH expression, or null when the input has nothing
+ * searchable in it (in which case the keyword leg should be skipped entirely
+ * rather than run with an empty query).
+ */
+export function buildFtsQuery(raw: string, options: FtsQueryOptions = {}): string | null {
+  const terms = ftsTerms(raw, options)
+  if (terms.length === 0) return null
 
   // OR rather than AND: the keyword leg is one half of a hybrid search, so
   // recall is worth more here than precision. Requiring every term would return
   // nothing for a natural-language question, leaving the semantic leg to carry
   // the whole query alone -- and BM25 already ranks multi-term matches higher.
-  return clauses.join(' OR ')
+  return terms.join(' OR ')
 }

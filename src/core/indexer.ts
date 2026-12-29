@@ -76,8 +76,19 @@ export async function indexFolder(
   // One query up front beats one per file; see loadIndexedState.
   const known = loadIndexedState(db)
   const seen = new Set<string>()
+  /** Paths the walk could not read, so nothing is known about what is in them. */
+  const unreadable: string[] = []
 
-  for await (const entry of walk(root, { ...walkOptions, signal })) {
+  const entries = walk(root, {
+    ...walkOptions,
+    signal,
+    onError: (path, error) => {
+      unreadable.push(path)
+      walkOptions?.onError?.(path, error)
+    }
+  })
+
+  for await (const entry of entries) {
     if (signal?.aborted) break
 
     seen.add(entry.path)
@@ -162,6 +173,15 @@ export async function indexFolder(
       // Only prune inside the folder that was just scanned; other roots were
       // not visited and their files are not missing, merely unvisited.
       if (!knownPath.startsWith(prefix) && knownPath !== root) continue
+      // Not seen because we could not look, e.g. an unplugged drive. Pruning
+      // here would throw away the whole index for that folder.
+      if (
+        unreadable.some(
+          (path) => knownPath === path || knownPath.startsWith(withTrailingSeparator(path))
+        )
+      ) {
+        continue
+      }
 
       deleteFileByPath(db, knownPath)
       progress.filesRemoved++

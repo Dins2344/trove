@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -158,6 +158,37 @@ describe('indexFolder', () => {
     expect(progress.filesRemoved).toBe(1)
     // A deleted file must stop returning as a search result.
     expect(ftsMatches('tomatoes')).toBe(0)
+  })
+
+  it('keeps the index when the folder is temporarily unavailable', async () => {
+    // An unplugged drive or offline network share, not a deletion.
+    const drive = join(root, 'drive')
+    await mkdir(drive)
+    await writeFile(join(drive, 'notes.txt'), 'Gardening notes about tomatoes.', 'utf8')
+    await indexFolder(db, drive)
+
+    await rename(drive, join(root, 'unplugged'))
+    const offline = await indexFolder(db, drive)
+
+    expect(offline.filesRemoved).toBe(0)
+    expect(ftsMatches('tomatoes')).toBe(1)
+
+    // Once it is back, nothing needs re-indexing.
+    await rename(join(root, 'unplugged'), drive)
+    const online = await indexFolder(db, drive)
+    expect(online.filesSkipped).toBe(1)
+    expect(online.filesIndexed).toBe(0)
+  })
+
+  it('still prunes a subfolder that was really deleted', async () => {
+    await writeCorpus()
+    await indexFolder(db, root)
+
+    await rm(join(root, 'projects'), { recursive: true })
+    const progress = await indexFolder(db, root)
+
+    expect(progress.filesRemoved).toBe(1)
+    expect(ftsMatches('deployment')).toBe(0)
   })
 
   it('reports progress as it goes', async () => {
