@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, nativeTheme } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { IpcChannel } from '../shared/ipc'
 import { applySecurityPolicy } from './security'
@@ -38,6 +38,8 @@ if (!gotTheLock) {
 
 function onReady(): void {
   electronApp.setAppUserModelId('com.dinsondavis.trove')
+  // The interface is dark only, so the system material behind it must be too.
+  nativeTheme.themeSource = 'dark'
   applySecurityPolicy()
   serveRenderer()
 

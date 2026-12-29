@@ -46,13 +46,10 @@ export interface FtsQueryOptions {
 }
 
 /**
- * Splits raw input into one quoted FTS5 expression per meaningful term. Exposed
- * separately from `buildFtsQuery` so the search can ask which terms a chunk
- * matched, not just whether it matched any.
+ * The words of a query worth matching on. Also what the UI highlights, so a
+ * result never marks words the search ignored.
  */
-export function ftsTerms(raw: string, options: FtsQueryOptions = {}): string[] {
-  const prefixLastToken = options.prefixLastToken ?? true
-
+export function queryWords(raw: string): string[] {
   // Split on anything that is not a word character. This drops the FTS
   // operators along with the punctuation, which is the point.
   const tokens = raw
@@ -63,7 +60,17 @@ export function ftsTerms(raw: string, options: FtsQueryOptions = {}): string[] {
   // Keep stop words only if that is all the user typed, so a search for "the"
   // still does something rather than nothing.
   const meaningful = tokens.filter((token) => !STOP_WORDS.has(token))
-  const effective = meaningful.length > 0 ? meaningful : tokens
+  return meaningful.length > 0 ? meaningful : tokens
+}
+
+/**
+ * Splits raw input into one quoted FTS5 expression per meaningful term. Exposed
+ * separately from `buildFtsQuery` so the search can ask which terms a chunk
+ * matched, not just whether it matched any.
+ */
+export function ftsTerms(raw: string, options: FtsQueryOptions = {}): string[] {
+  const prefixLastToken = options.prefixLastToken ?? true
+  const effective = queryWords(raw)
 
   return effective.map((token, index) => {
     const isLast = index === effective.length - 1

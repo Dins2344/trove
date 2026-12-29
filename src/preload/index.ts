@@ -5,6 +5,8 @@ import type { SearchHit, WorkerEvent } from '../shared/worker-protocol'
 
 export interface SearchResponse {
   hits: SearchHit[]
+  /** Data URLs of the system file icons, keyed by lower-case extension. */
+  icons: Record<string, string>
   elapsedMs: number
   semanticAvailable: boolean
 }
@@ -18,6 +20,7 @@ export interface SearchResponse {
 const api = {
   overlay: {
     hide: (): void => ipcRenderer.send(IpcChannel.OverlayHide),
+    show: (): void => ipcRenderer.send(IpcChannel.OverlayShow),
     resize: (height: number): void => ipcRenderer.send(IpcChannel.OverlayResize, height),
     /**
      * @returns an unsubscribe function -- React effects need one, and without
@@ -55,6 +58,8 @@ const api = {
       ipcRenderer.invoke(IpcChannel.IndexChooseFolder),
     removeFolder: (folder: string): Promise<IndexSummary | null> =>
       ipcRenderer.invoke(IpcChannel.IndexRemoveFolder, folder),
+    openFolder: (folder: string): Promise<boolean> =>
+      ipcRenderer.invoke(IpcChannel.IndexOpenFolder, folder),
     stats: (): Promise<IndexSummary> => ipcRenderer.invoke(IpcChannel.IndexStats),
     start: (): Promise<string | null> => ipcRenderer.invoke(IpcChannel.IndexStart),
     rebuild: (): Promise<string | null> => ipcRenderer.invoke(IpcChannel.IndexRebuild),

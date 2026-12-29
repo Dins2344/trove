@@ -1,19 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { IndexSummary } from '../../shared/settings'
 import type { SearchHit, WorkerEvent } from '../../shared/worker-protocol'
-import { ResultList } from './ResultList'
-import { StatusBar, toStatus, type Status } from './StatusBar'
+import { Icon } from './Icon'
+import { optionId, Results } from './Results'
+import { StatusLine, toStatus, type Status } from './status'
 
 /** Long enough to skip most intermediate keystrokes, short enough to feel live. */
 const SEARCH_DEBOUNCE_MS = 120
 
+interface Found {
+  query: string
+  hits: SearchHit[]
+  icons: Record<string, string>
+  /** The search itself broke, as opposed to finding nothing. */
+  failed: boolean
+}
+
 export function App(): React.JSX.Element {
   const [query, setQuery] = useState('')
-  const [hits, setHits] = useState<SearchHit[]>([])
+  /** Null until the first answer, so typing never flashes "no matches". */
+  const [found, setFound] = useState<Found | null>(null)
   const [selected, setSelected] = useState(0)
-  const [elapsedMs, setElapsedMs] = useState<number | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
-  const [requestId, setRequestId] = useState<string | null>(null)
   const [indexed, setIndexed] = useState<IndexSummary | null>(null)
 
   const inputRef = useRef<HTMLInputElement>(null)
@@ -43,44 +51,37 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     void refreshStats()
-  }, [refreshStats])
-
-  useEffect(() => {
     return window.trove.index.onProgress((event: WorkerEvent) => {
       const next = toStatus(event)
       if (next) setStatus(next)
-      if (event.type === 'done' || event.type === 'error') {
-        setRequestId(null)
+      if (event.type === 'done' || event.type === 'error' || event.type === 'model-ready') {
         void refreshStats()
       }
-      if (event.type === 'model-ready') void refreshStats()
     })
   }, [refreshStats])
 
   // Debounced search-as-you-type.
   useEffect(() => {
     const trimmed = query.trim()
+    const token = ++latestSearch.current
 
     if (trimmed.length === 0) {
-      latestSearch.current++
-      setHits([])
-      setElapsedMs(null)
+      setFound(null)
       return
     }
 
-    const token = ++latestSearch.current
     const timer = setTimeout(async () => {
+      let next: Found
       try {
-        const response = await window.trove.search.query(trimmed, 20)
-        // A slower earlier request must not clobber a newer result set.
-        if (token !== latestSearch.current) return
-        setHits(response.hits)
-        setElapsedMs(response.elapsedMs)
-        setSelected(0)
+        const { hits, icons } = await window.trove.search.query(trimmed, 20)
+        next = { query: trimmed, hits, icons, failed: false }
       } catch {
-        if (token !== latestSearch.current) return
-        setHits([])
+        next = { query: trimmed, hits: [], icons: {}, failed: true }
       }
+      // A slower earlier request must not clobber a newer result set.
+      if (token !== latestSearch.current) return
+      setFound(next)
+      setSelected(0)
     }, SEARCH_DEBOUNCE_MS)
 
     return () => clearTimeout(timer)
@@ -93,125 +94,145 @@ export function App(): React.JSX.Element {
     if (!element) return
 
     const observer = new ResizeObserver(() => {
-      window.trove.overlay.resize(element.offsetHeight + 24)
+      window.trove.overlay.resize(element.offsetHeight)
     })
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
 
-  const openSelected = useCallback(
-    (reveal: boolean) => {
-      const hit = hits[selected]
-      if (!hit) return
+  const hits = found?.hits ?? []
 
-      void (reveal
-        ? window.trove.search.reveal(hit.filePath)
-        : window.trove.search.open(hit.filePath))
-      window.trove.overlay.hide()
-    },
-    [hits, selected]
-  )
-
-  const chooseFolder = useCallback(async (): Promise<void> => {
-    const result = await window.trove.index.chooseFolder()
-    if (result) setRequestId(result.requestId)
+  const activate = useCallback((hit: SearchHit | undefined, reveal: boolean) => {
+    if (!hit) return
+    void (reveal ? window.trove.search.reveal(hit.filePath) : window.trove.search.open(hit.filePath))
+    window.trove.overlay.hide()
   }, [])
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    const control = event.ctrlKey || event.metaKey
     switch (event.key) {
-      case 'Escape':
-        event.preventDefault()
-        window.trove.overlay.hide()
-        break
-
       case 'ArrowDown':
-        event.preventDefault()
         setSelected((current) => Math.min(current + 1, Math.max(0, hits.length - 1)))
         break
-
       case 'ArrowUp':
-        event.preventDefault()
         setSelected((current) => Math.max(current - 1, 0))
         break
-
       case 'Enter':
-        event.preventDefault()
-        openSelected(event.ctrlKey || event.metaKey)
+        activate(hits[selected], control)
         break
-
       case 'o':
-        if (event.ctrlKey || event.metaKey) {
-          event.preventDefault()
-          void chooseFolder()
-        }
+        if (!control) return
+        void window.trove.index.chooseFolder()
         break
+      default:
+        return
     }
+    event.preventDefault()
   }
 
-  const showResults = query.trim().length > 0
-
   return (
-    <div className="overlay" ref={contentRef}>
-      <div className="search-card">
-        <SearchIcon />
+    <div
+      className="overlay"
+      ref={contentRef}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') window.trove.overlay.hide()
+      }}
+    >
+      <div className="search">
+        <Icon name="search" size={20} />
         <input
           ref={inputRef}
-          className="search-input"
           type="text"
-          placeholder="Search your files by meaning…"
+          role="combobox"
+          aria-label="Search your files"
+          aria-expanded={hits.length > 0}
+          aria-controls="results"
+          aria-activedescendant={hits.length > 0 ? optionId(selected) : undefined}
+          placeholder="Describe what you remember"
           value={query}
           spellCheck={false}
           autoComplete="off"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={handleKeyDown}
         />
-        {elapsedMs !== null && showResults && (
-          <span className="timing">{elapsedMs}ms</span>
-        )}
-        <button className="ghost-button" type="button" onClick={() => void chooseFolder()}>
-          Add folder
+        <button
+          className="icon-button"
+          type="button"
+          title="Folders and settings"
+          aria-label="Folders and settings"
+          onClick={() => void window.trove.settings.open()}
+        >
+          <Icon name="settings" />
         </button>
       </div>
 
-      {showResults && (
-        <ResultList
+      {found && hits.length > 0 && (
+        <Results
           hits={hits}
-          query={query}
+          icons={found.icons}
+          query={found.query}
           selected={selected}
-          hasIndex={(indexed?.chunks ?? 0) > 0}
-          semanticReady={(indexed?.embeddedChunks ?? 0) > 0}
           onSelect={setSelected}
-          onActivate={() => openSelected(false)}
-          onAddFolder={() => void chooseFolder()}
+          onActivate={activate}
         />
       )}
 
-      {status && (
-        <StatusBar
-          status={status}
-          requestId={requestId}
-          onCancel={(id) => window.trove.index.cancel(id)}
-        />
-      )}
+      {found && hits.length === 0 && <Empty found={found} indexed={indexed} />}
+
+      <footer className="overlay-foot">
+        {status && <StatusLine status={status} />}
+        {hits.length > 0 && (
+          <div className="keys">
+            <kbd>Enter</kbd> Open
+            <kbd>Ctrl Enter</kbd> Show in folder
+          </div>
+        )}
+      </footer>
     </div>
   )
 }
 
-function SearchIcon(): React.JSX.Element {
+/** Each way of finding nothing needs different advice. */
+function Empty({
+  found,
+  indexed
+}: {
+  found: Found
+  indexed: IndexSummary | null
+}): React.JSX.Element {
+  if (found.failed) {
+    return (
+      <div className="empty">
+        <p>Search has stopped working.</p>
+        <p className="dim">Quit Trove from the tray icon, then open it again.</p>
+      </div>
+    )
+  }
+
+  if ((indexed?.chunks ?? 0) === 0) {
+    return (
+      <div className="empty">
+        <p>There are no files to search yet.</p>
+        <button
+          className="button"
+          type="button"
+          onClick={() => void window.trove.index.chooseFolder()}
+        >
+          <Icon name="add" /> Add folder
+        </button>
+      </div>
+    )
+  }
+
+  const learning = indexed !== null && indexed.embeddedChunks < indexed.chunks
   return (
-    <svg
-      className="search-icon"
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="7" />
-      <line x1="16.5" y1="16.5" x2="21" y2="21" />
-    </svg>
+    <div className="empty">
+      <p>Nothing matches “{found.query}”.</p>
+      <p className="dim">
+        {learning
+          ? 'Trove is still learning your files, so this may turn up shortly.'
+          : 'Try describing it another way, or check that its folder is indexed.'}
+      </p>
+    </div>
   )
 }

@@ -1,12 +1,13 @@
 import { join } from 'node:path'
-import { BrowserWindow, screen, shell } from 'electron'
+import { BrowserWindow, screen } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { IpcChannel } from '../../shared/ipc'
 import { APP_ORIGIN } from '../protocol'
+import { glassOptions } from './glass'
 
-const OVERLAY_WIDTH = 720
-/** Just the input bar for now; results grow the window via `overlay:resize`. */
-const INITIAL_HEIGHT = 92
+const OVERLAY_WIDTH = 880
+/** Input bar plus footer; results grow the window via `overlay:resize`. */
+const INITIAL_HEIGHT = 104
 /** Sits a little above true centre -- matches where Spotlight/Alfred land. */
 const VERTICAL_ANCHOR = 0.22
 
@@ -22,7 +23,9 @@ export function createOverlayWindow(): BrowserWindow {
     height: INITIAL_HEIGHT,
     show: false,
     frame: false,
-    transparent: true,
+    // Not `transparent`: that opts out of the system material, and with it the
+    // rounded corners and shadow Windows draws for an ordinary window.
+    ...glassOptions(),
     resizable: false,
     movable: false,
     minimizable: false,
@@ -32,7 +35,6 @@ export function createOverlayWindow(): BrowserWindow {
     // Keeps the renderer warm while hidden so the first hotkey press paints
     // instantly instead of showing an empty frame.
     paintWhenInitiallyHidden: true,
-    backgroundColor: '#00000000',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -64,11 +66,6 @@ export function createOverlayWindow(): BrowserWindow {
     hideOverlay()
   })
 
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-
   const devServerUrl = process.env['ELECTRON_RENDERER_URL']
   if (is.dev && devServerUrl) {
     void window.loadURL(devServerUrl)
@@ -94,7 +91,8 @@ export function markQuitting(): void {
 function positionOnActiveDisplay(window: BrowserWindow): void {
   const cursor = screen.getCursorScreenPoint()
   const { workArea } = screen.getDisplayNearestPoint(cursor)
-  const [width, height] = window.getSize()
+  const width = Math.min(OVERLAY_WIDTH, workArea.width - 32)
+  const [, height] = window.getSize()
 
   window.setBounds({
     x: Math.round(workArea.x + (workArea.width - width) / 2),

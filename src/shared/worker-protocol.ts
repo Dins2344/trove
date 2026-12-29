@@ -1,3 +1,5 @@
+import type { IndexSummary } from './settings'
+
 /**
  * Message protocol between the main process and the indexing utility process.
  *
@@ -63,6 +65,8 @@ export interface RemoveFolderCommand {
   type: 'remove-folder'
   requestId: string
   folder: string
+  /** The folders that remain, reported on in the reply. */
+  folders: string[]
 }
 
 /** Drops every stored vector and rebuilds, e.g. after a model change. */
@@ -75,6 +79,7 @@ export interface RebuildCommand {
 export interface StatsCommand {
   type: 'stats'
   requestId: string
+  folders: string[]
 }
 
 /** Keeps the worker's watch list in step with the user's folder list. */
@@ -174,9 +179,7 @@ export interface SearchResultsEvent {
 export interface StatsEvent {
   type: 'stats'
   requestId: string
-  files: number
-  chunks: number
-  embeddedChunks: number
+  summary: IndexSummary
 }
 
 /** Emitted when the watcher notices changes and starts an incremental pass. */

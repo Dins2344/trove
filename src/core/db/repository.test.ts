@@ -7,6 +7,7 @@ import {
   deleteFileByPath,
   deleteFilesUnder,
   getFileByPath,
+  getFolderStats,
   getIndexStats,
   getMeta,
   isModelMismatched,
@@ -175,6 +176,30 @@ describe('files', () => {
 
     deleteFileByPath(db, 'C:\\notes\\alpha.md')
     expect(getIndexStats(db).chunks).toBe(0)
+  })
+})
+
+describe('getFolderStats', () => {
+  it('counts only what is inside the folder', () => {
+    const add = (path: string, status: 'indexed' | 'failed' = 'indexed'): number =>
+      upsertFile(db, { path, mtimeMs: 1, sizeBytes: 1, contentHash: path, status })
+    const chunk = { ordinal: 0, text: 'x', startLine: 1, endLine: 1, headingPath: null }
+
+    replaceChunks(db, add('C:\\notes\\a.md'), [
+      { ...chunk, embedding: new Float32Array([1]) },
+      { ...chunk, ordinal: 1 }
+    ])
+    add('C:\\notes\\sub\\locked.pdf', 'failed')
+    // Shares a name prefix, but is a different folder.
+    replaceChunks(db, add('C:\\notes-archive\\b.md'), [chunk])
+
+    expect(getFolderStats(db, 'C:\\notes')).toEqual({
+      files: 2,
+      failedFiles: 1,
+      chunks: 2,
+      embeddedChunks: 1
+    })
+    expect(getFolderStats(db, 'C:\\empty').files).toBe(0)
   })
 })
 

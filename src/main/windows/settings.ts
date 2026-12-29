@@ -3,6 +3,10 @@ import { BrowserWindow } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { APP_ORIGIN } from '../protocol'
 import { resourcePath } from '../paths'
+import { glassOptions } from './glass'
+
+/** Matches `--header` in styles.css, so the system buttons fill the bar. */
+const HEADER_HEIGHT = 56
 
 let settingsWindow: BrowserWindow | null = null
 
@@ -11,7 +15,7 @@ export function getSettingsWindow(): BrowserWindow | null {
 }
 
 /**
- * Opens (or focuses) the settings window.
+ * Opens (or focuses) the main window: indexed folders and preferences.
  *
  * Shares the renderer bundle with the overlay and picks its view from the URL
  * hash. Two windows out of one bundle keeps the build simple, and the settings
@@ -26,14 +30,18 @@ export function openSettingsWindow(): BrowserWindow {
   }
 
   const window = new BrowserWindow({
-    width: 760,
+    width: 980,
     height: 640,
-    minWidth: 560,
-    minHeight: 460,
+    minWidth: 720,
+    minHeight: 480,
     show: false,
-    title: 'Trove Settings',
+    title: 'Trove',
     icon: resourcePath('icons', 'icon.png'),
-    backgroundColor: '#1c1c1e',
+    ...glassOptions(),
+    // Our own header, but the system's minimise/maximise/close buttons, which
+    // keeps Snap Layouts and high-contrast themes working.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#00000000', symbolColor: '#ffffff', height: HEADER_HEIGHT },
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

@@ -294,6 +294,33 @@ export function getIndexStats(db: Database): IndexStats {
   return { files: files.n, chunks: chunks.n, embeddedChunks: embedded.n }
 }
 
+export interface FolderStats extends IndexStats {
+  failedFiles: number
+}
+
+/** The same counts for one folder. Prefix match as in `deleteFilesUnder`. */
+export function getFolderStats(db: Database, folder: string): FolderStats {
+  const prefix = withTrailingSeparator(folder)
+  const inFolder = 'substr(path, 1, ?) = ?'
+
+  const files = db
+    .prepare(`SELECT count(*) AS n, total(status = 'failed') AS failed FROM files WHERE ${inFolder}`)
+    .get(prefix.length, prefix) as { n: number; failed: number }
+  const chunks = db
+    .prepare(
+      `SELECT count(*) AS n, total(embedding IS NOT NULL) AS embedded
+       FROM chunks WHERE file_id IN (SELECT id FROM files WHERE ${inFolder})`
+    )
+    .get(prefix.length, prefix) as { n: number; embedded: number }
+
+  return {
+    files: files.n,
+    failedFiles: files.failed,
+    chunks: chunks.n,
+    embeddedChunks: chunks.embedded
+  }
+}
+
 // ------------------------------------------------------------------- folders
 
 export interface FolderRecord {

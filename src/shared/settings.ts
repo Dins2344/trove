@@ -30,8 +30,19 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false
 }
 
+export interface FolderSummary {
+  path: string
+  /** False when the folder cannot be reached, e.g. an unplugged drive. */
+  available: boolean
+  files: number
+  failedFiles: number
+  chunks: number
+  embeddedChunks: number
+}
+
 export interface IndexSummary {
   files: number
   chunks: number
   embeddedChunks: number
+  folders: FolderSummary[]
 }

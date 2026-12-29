@@ -1,8 +1,9 @@
+import { extname } from 'node:path'
 import { app, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IpcChannel } from '../shared/ipc'
 import type { Settings } from '../shared/settings'
 import { getSettings, updateSettings } from './settings'
-import { getOverlayWindow, hideOverlay, resizeOverlay } from './windows/overlay'
+import { getOverlayWindow, hideOverlay, resizeOverlay, showOverlay } from './windows/overlay'
 import { getSettingsWindow, openSettingsWindow } from './windows/settings'
 import { indexer } from './worker-client'
 
@@ -26,6 +27,32 @@ function rememberOpenablePaths(paths: readonly string[]): void {
     }
     openablePaths.add(path)
   }
+}
+
+/**
+ * The icons Windows itself shows for these files, as data URLs keyed by
+ * extension. Cached because every file of a type shares one.
+ */
+const iconCache = new Map<string, string>()
+
+async function fileIcons(paths: readonly string[]): Promise<Record<string, string>> {
+  const icons: Record<string, string> = {}
+  for (const path of paths) {
+    const extension = extname(path).toLowerCase()
+    if (icons[extension]) continue
+    let icon = iconCache.get(extension)
+    if (icon === undefined) {
+      try {
+        icon = (await app.getFileIcon(path, { size: 'normal' })).toDataURL()
+        iconCache.set(extension, icon)
+      } catch {
+        // Cosmetic only; the renderer draws a generic page instead.
+        continue
+      }
+    }
+    icons[extension] = icon
+  }
+  return icons
 }
 
 /**
@@ -63,6 +90,11 @@ export function registerIpcHandlers(): void {
     hideOverlay()
   })
 
+  ipcMain.on(IpcChannel.OverlayShow, (event) => {
+    if (!isFromTrove(event)) return
+    showOverlay()
+  })
+
   ipcMain.on(IpcChannel.OverlayResize, (event, height: unknown) => {
     if (!isFromTrove(event)) return
     // Payload comes from the renderer, so it is untrusted regardless of types.
@@ -79,16 +111,20 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(IpcChannel.SearchQuery, async (event, query: unknown, limit: unknown) => {
     requireTrove(event)
-    if (typeof query !== 'string') return { hits: [], elapsedMs: 0, semanticAvailable: false }
+    if (typeof query !== 'string') {
+      return { hits: [], icons: {}, elapsedMs: 0, semanticAvailable: false }
+    }
 
     const response = await indexer.search(
       query,
       typeof limit === 'number' && Number.isFinite(limit) ? limit : undefined
     )
-    rememberOpenablePaths(response.hits.map((hit) => hit.filePath))
+    const paths = response.hits.map((hit) => hit.filePath)
+    rememberOpenablePaths(paths)
 
     return {
       hits: response.hits,
+      icons: await fileIcons(paths),
       elapsedMs: response.elapsedMs,
       semanticAvailable: response.semanticAvailable
     }
@@ -169,14 +205,19 @@ export function registerIpcHandlers(): void {
     indexer.watch(settings.folders)
 
     // Drops the folder's files from the index so they stop appearing in results.
-    const stats = await indexer.removeFolder(folder)
-    return { files: stats.files, chunks: stats.chunks, embeddedChunks: stats.embeddedChunks }
+    return (await indexer.removeFolder(folder, settings.folders)).summary
+  })
+
+  ipcMain.handle(IpcChannel.IndexOpenFolder, async (event, folder: unknown) => {
+    requireTrove(event)
+    // Same rule as results: only paths the user has already chosen.
+    if (typeof folder !== 'string' || !getSettings().folders.includes(folder)) return false
+    return (await shell.openPath(folder)) === ''
   })
 
   ipcMain.handle(IpcChannel.IndexStats, async (event) => {
     requireTrove(event)
-    const stats = await indexer.stats()
-    return { files: stats.files, chunks: stats.chunks, embeddedChunks: stats.embeddedChunks }
+    return (await indexer.stats(getSettings().folders)).summary
   })
 
   ipcMain.handle(IpcChannel.IndexStart, (event) => {

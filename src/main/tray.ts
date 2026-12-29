@@ -22,7 +22,7 @@ function buildMenu(config: TrayOptions): Menu {
       ? []
       : [{ label: 'Hotkey unavailable - another app has it', enabled: false } as const]),
     { type: 'separator' as const },
-    { label: 'Settings…', click: config.onOpenSettings },
+    { label: 'Open Trove', click: config.onOpenSettings },
     { type: 'separator' as const },
     { label: `Trove ${app.getVersion()}`, enabled: false },
     { type: 'separator' as const },
